@@ -94,7 +94,7 @@ async function selectionRequest(input: Record<string, unknown>, sender: chrome.r
 async function handle(action: string, args: Record<string, unknown>) {
   switch (action) {
     case 'status': return vault.status();
-    case 'initialize': return vault.initialize(args.password);
+    case 'initialize': return vault.initialize({ password: args.password, protection: args.protection });
     case 'unlock': return vault.unlock(args.password);
     case 'lock':
       await chrome.alarms.clear('vault-lock');
@@ -117,7 +117,7 @@ async function handle(action: string, args: Record<string, unknown>) {
     case 'export': return vault.export(args.password);
     case 'import': return vault.import(args.entries);
     case 'restore': return vault.restore(args.password, args.backup);
-    case 'changePassword': return vault.changePassword(args.current_password, args.new_password);
+    case 'changePassword': return vault.changePassword(args.current_password, args.new_password, args.protection);
     case 'target': return currentTarget(args.windowId);
     case 'qr-start':
       await vault.touch();

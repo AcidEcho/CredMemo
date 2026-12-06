@@ -8,6 +8,7 @@ import { moveVisible } from './list-order.ts';
   const {t} = I18N;
   let target = null;
   let initialized = false;
+  let vaultProtection = 'password';
   let lastTouch = 0;
   const $ = (selector, root=document) => root.querySelector(selector);
   const $$ = (selector, root=document) => [...root.querySelectorAll(selector)];
@@ -51,23 +52,47 @@ import { moveVisible } from './list-order.ts';
   function showAuth() {
     toolbarMenu(false);
     state.generation++;state.unlocked=false;state.entries=[];state.codes={};state.codePending=false;state.codeRetryAt=0;state.codeError=false;selected=null;transferFile=null;
-    closeModal();closeDrawer();$('#entries').replaceChildren();$('#auth-password').value='';$('#confirm-password').value='';
+    closeModal();closeDrawer();$('#entries').replaceChildren();$('#auth-password').value='';$('#confirm-password').value='';$('#skip-master-password').checked=false;
     searchPanel(false,false);
     $('#app-screen').hidden=true;$('#auth-screen').hidden=false;$('#loading-screen').hidden=true;
     authMode(initialized?'unlock':'setup');
+  }
+  function usesMasterPassword() {return vaultProtection==='password';}
+  function syncAuthPasswordFields() {
+    const setup=state.authMode==='setup';
+    const skipped=setup&&$('#skip-master-password')?.checked;
+    const secured=!setup&&usesMasterPassword();
+    const showFields=setup?!skipped:secured;
+    $('#skip-password-field').hidden=!setup;
+    $('#password-fields').hidden=!showFields;
+    $('#auth-password').required=setup?!skipped:secured;
+    $('#confirm-password').required=setup&&!skipped;
+    $('#confirm-field').hidden=!setup||skipped;
+    if(setup){
+      $('#auth-title').textContent=t('setupTitle');
+      $('#auth-subtitle').textContent=t(skipped?'setupDescriptionNoPassword':'setupDescription');
+      $('#auth-submit-label').textContent=t('setupButton');
+    }else if(secured){
+      $('#auth-title').textContent=t('welcome');
+      $('#auth-subtitle').textContent=t('unlockDescription');
+      $('#auth-submit-label').textContent=t('unlock');
+    }else{
+      $('#auth-title').textContent=t('welcome');
+      $('#auth-subtitle').textContent=t('unlockDescriptionNoPassword');
+      $('#auth-submit-label').textContent=t('enterVault');
+    }
+    if(!showFields){$('#auth-password').value='';$('#confirm-password').value='';}
   }
   function authMode(mode) {
     state.authMode=mode;
     const setup=mode==='setup';
     if(!state.unlocked)document.documentElement.dataset.view=setup?'setup':'unlock';
-    $('#auth-title').textContent=t(setup?'setupTitle':'welcome');
-    $('#auth-subtitle').textContent=t(setup?'setupDescription':'unlockDescription');
-    $('#auth-submit-label').textContent=t(setup?'setupButton':'unlock');
-    $('#confirm-field').hidden=!setup;$('#confirm-password').required=setup;
     $('#auth-password').autocomplete=setup?'new-password':'current-password';
     $('#auth-password').minLength=6;$('#auth-password').maxLength=12;
     $('#auth-password').placeholder=t(setup?'newPasswordPlaceholder':'passwordPlaceholder');
+    if(setup){$('#skip-master-password').checked=false;}
     $('#auth-error').hidden=true;
+    syncAuthPasswordFields();
   }
   async function showApp() {
     initialized=true;state.unlocked=true;state.lastActive=Date.now();document.documentElement.dataset.view='vault';$('#auth-screen').hidden=true;$('#app-screen').hidden=false;$('#loading-screen').hidden=true;
@@ -304,6 +329,12 @@ import { moveVisible } from './list-order.ts';
     $('#drawer-root').innerHTML=`<div class="drawer-overlay"><section class="drawer" role="dialog" aria-modal="true" aria-labelledby="detail-title"><header class="drawer-header">${entryIcon(entry)}<div><h2 id="detail-title">${escape(entry.title)}</h2><small>${escape(t('personalVault'))}</small></div>${iconButton('close','close-drawer','close')}</header><div class="drawer-body">${entry.url?`<h3 class="detail-heading">${icon('globe')}${escape(t('website'))}</h3><a class="detail-url" href="${escape(entry.url)}" target="_blank" rel="noopener noreferrer">${escape(entry.url)}${icon('external')}</a>`:''}${entry.logins.length?`<h3 class="detail-heading">${icon('key')}${escape(t('loginGroups'))}</h3>`:''}${entry.logins.map((login,index)=>`<section class="detail-group">${login.label?`<h3>${escape(login.label)}</h3>`:''}<span class="detail-label">${escape(t('account'))}</span><div class="detail-row"><div class="detail-value">${escape(login.username)||'—'}</div>${iconButton('copy','copy-username','copyUsername',`data-id="${id}" data-index="${index}"`)}</div><span class="detail-label">${escape(t('password'))}</span><div class="detail-row"><div class="detail-value"><input type="password" readonly id="detail-password-${index}" aria-label="${escape(t('password'))}"></div>${iconButton('eye','toggle-password','showPassword',`data-target="detail-password-${index}"`)}${iconButton('copy','copy-password','copyPassword',`data-id="${id}" data-index="${index}"`)}</div></section>`).join('')}${entry.totps.length?`<h3 class="detail-heading">${icon('timer')}${escape(t('twoFactor'))}</h3>`:''}${entry.totps.map((token,index)=>`<section class="detail-group">${token.label?`<h3>${escape(token.label)}</h3>`:''}${tokenBlock(id,index)}</section>`).join('')}${entry.notes?`<h3 class="detail-heading">${icon('list')}${escape(t('notes'))}</h3><div class="detail-notes">${escape(entry.notes)}</div>`:''}<div class="detail-meta"><span>${escape(t('created'))} ${date(entry.created_at)}</span><span>${escape(t('updated'))} ${date(entry.updated_at)}</span></div></div><footer class="drawer-footer"><button class="button danger" data-action="delete" data-id="${id}">${icon('trash')}${escape(t('delete'))}</button><button class="button primary" data-action="edit" data-id="${id}">${icon('edit')}${escape(t('edit'))}</button></footer></section></div>`;
     entry.logins.forEach((login,index)=>$(`#detail-password-${index}`).value=login.password);tickCodes();document.body.style.overflow='hidden';$('#drawer-root [data-action="close-drawer"]').focus();
   }
+  function openChangePasswordModal() {
+    if(usesMasterPassword()){
+      return openModal(t('changePassword'),`<div class="notice">${icon('info')}<span>${escape(t('changePasswordHint'))}</span></div><form id="password-form">${field('currentPassword','current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<label class="check-row"><input id="remove-master-password" type="checkbox"><span>${escape(t('removeMasterPassword'))}</span></label><p class="field-hint">${escape(t('removeMasterPasswordHint'))}</p>${field('newPassword','new-password','','newPasswordPlaceholder','password','minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('changePassword'))}</button>`,'small');
+    }
+    return openModal(t('setMasterPassword'),`<div class="notice">${icon('info')}<span>${escape(t('setMasterPasswordHint'))}</span></div><form id="password-form">${field('newPassword','new-password','','newPasswordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','required minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('setMasterPassword'))}</button>`,'small');
+  }
   function transfer(tab='backup') {
     const opener=$('#modal-root .transfer')?modalOpener:null;
     transferFile=null;
@@ -311,7 +342,7 @@ import { moveVisible } from './list-order.ts';
     const hint=(key,warning=false)=>`<div class="transfer-note${warning?' warning':''}">${icon(warning?'info':'shield')}<span>${escape(t(key))}</span></div>`;
     let body='';
     if(tab==='backup') body=`<form id="backup-form">${hint('backupHint')}${field('backupPassword','backup-password','','backupPasswordPlaceholder','password','required minlength="12" maxlength="256" autocomplete="new-password"')}${field('confirmBackup','backup-confirm','','confirmBackup','password','required minlength="12" maxlength="256" autocomplete="new-password"')}<div class="inline-error" id="transfer-error" hidden role="alert"></div><div class="transfer-actions"><button type="submit" class="button primary">${icon('download')}${escape(t('downloadBackup'))}</button></div></form>`;
-    if(tab==='export') body=`<form id="export-form">${hint('exportWarning',true)}${field('confirmMaster','export-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<div class="inline-error" id="transfer-error" hidden role="alert"></div><div class="transfer-actions split"><button type="submit" class="button primary" name="mode" value="download">${icon('download')}${escape(t('downloadJson'))}</button><button type="submit" class="button secondary" name="mode" value="copy">${icon('copy')}${escape(t('copyJson'))}</button></div></form>`;
+    if(tab==='export') body=usesMasterPassword()?`<form id="export-form">${hint('exportWarning',true)}${field('confirmMaster','export-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<div class="inline-error" id="transfer-error" hidden role="alert"></div><div class="transfer-actions split"><button type="submit" class="button primary" name="mode" value="download">${icon('download')}${escape(t('downloadJson'))}</button><button type="submit" class="button secondary" name="mode" value="copy">${icon('copy')}${escape(t('copyJson'))}</button></div></form>`:`<form id="export-form">${hint('exportWarning',true)}<div class="inline-error" id="transfer-error" hidden role="alert"></div><div class="transfer-actions split"><button type="submit" class="button primary" name="mode" value="download">${icon('download')}${escape(t('downloadJson'))}</button><button type="submit" class="button secondary" name="mode" value="copy">${icon('copy')}${escape(t('copyJson'))}</button></div></form>`;
     if(tab==='import') body=`<form id="import-form"><label class="upload-zone">${icon('upload')}<span class="upload-details"><b id="file-name">${escape(t('selectFile'))}</b><span>${escape(t('fileTypes'))}</span></span><input id="import-file" type="file" accept=".json,.credmemo,application/json" aria-label="${escape(t('selectFile'))}" required></label><div id="restore-password-field" hidden>${field('restorePassword','restore-password','','restorePasswordPlaceholder','password','minlength="12" maxlength="256" autocomplete="off"')}</div>${hint('importHint')}<div class="inline-error" id="transfer-error" hidden role="alert"></div><div class="transfer-actions"><button type="submit" id="import-submit" class="button primary" disabled>${icon('upload')}${escape(t('importButton'))}</button></div></form>`;
     openModal(t('dataCenter'),tabs+`<section class="transfer-panel">${body}</section>`,'','transfer');
     if(opener)modalOpener=opener;
@@ -324,7 +355,7 @@ import { moveVisible } from './list-order.ts';
       if($('#backup-password').value!==$('#backup-confirm').value)throw new Error(t('backupMismatch'));
       const data=await request('backup',{password:$('#backup-password').value});download(data,`CredMemo-${stamp}.credmemo`);closeModal();toast(t('backupDownloaded'));
     } else if(form.id==='export-form') {
-      const data=await request('export',{password:$('#export-password').value});
+      const data=await request('export',{password:usesMasterPassword()?$('#export-password').value:''});
       const mode=event.submitter?.value;closeModal();if(mode==='copy')await copy(JSON.stringify(data,null,2));else{download(data,`CredMemo-${stamp}.json`);toast(t('exported'));}
     } else {
       if(!transferFile)throw new Error(t('file_required'));
@@ -384,7 +415,7 @@ import { moveVisible } from './list-order.ts';
     if(action==='confirm-delete'){await request('delete',{id,version:Number(button.dataset.version)});closeModal();closeDrawer();toast(t('deleted'));return loadEntries();}
     if(action==='transfer')return transfer();
     if(action==='transfer-tab')return transfer(button.dataset.tab);
-    if(action==='change-password')return openModal(t('changePassword'),`<div class="notice">${icon('info')}<span>${escape(t('changePasswordHint'))}</span></div><form id="password-form">${field('currentPassword','current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}${field('newPassword','new-password','','newPasswordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','required minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('changePassword'))}</button>`,'small');
+    if(action==='change-password')return openChangePasswordModal();
   }
   document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-action]');
@@ -400,18 +431,34 @@ import { moveVisible } from './list-order.ts';
     if(errorNode)errorNode.hidden=true;if(submit)submit.disabled=true;
     try {
       if(form.id==='auth-form'){
-        if(state.authMode==='setup'&&$('#auth-password').value!==$('#confirm-password').value)throw new Error(t('password_mismatch'));
-        await request(state.authMode==='setup'?'initialize':'unlock',{password:$('#auth-password').value});await showApp();
+        const skipped=state.authMode==='setup'&&$('#skip-master-password').checked;
+        if(state.authMode==='setup'&&!skipped&&$('#auth-password').value!==$('#confirm-password').value)throw new Error(t('password_mismatch'));
+        const authArgs=skipped?{protection:'none'}:{password:$('#auth-password').value};
+        const authResult=await request(state.authMode==='setup'?'initialize':'unlock',authArgs);
+        vaultProtection=authResult.protection||(skipped?'none':'password');await showApp();
       }else if(form.id==='entry-form')await saveEntry(form);
       else if(form.id==='password-form'){
-        if($('#new-password').value!==$('#new-password-confirm').value)throw new Error(t('password_mismatch'));
-        await request('changePassword',{current_password:$('#current-password').value,new_password:$('#new-password').value});showAuth();toast(t('passwordChanged'));
+        const remove=$('#remove-master-password')?.checked;
+        if(remove){
+          const changed=await request('changePassword',{current_password:$('#current-password').value,protection:'none'});
+          vaultProtection=changed.protection||'none';
+        }else if(usesMasterPassword()){
+          if($('#new-password').value!==$('#new-password-confirm').value)throw new Error(t('password_mismatch'));
+          const changed=await request('changePassword',{current_password:$('#current-password').value,new_password:$('#new-password').value});
+          vaultProtection=changed.protection||'password';
+        }else{
+          if($('#new-password').value!==$('#new-password-confirm').value)throw new Error(t('password_mismatch'));
+          const changed=await request('changePassword',{current_password:'',new_password:$('#new-password').value});
+          vaultProtection=changed.protection||'password';
+        }
+        showAuth();toast(t('passwordChanged'));
       }else await transferSubmit(form,event);
     }catch(error){if(error.name==='AbortError')return;if(errorNode?.isConnected){errorNode.textContent=error.message||t('connectionFailed');errorNode.hidden=false;}else toast(error.message||t('connectionFailed'),true);}
     finally{if(submit?.isConnected)submit.disabled=false;}
   });
   document.addEventListener('change',async event=>{
     const input=event.target;
+    if(input.id==='skip-master-password'){syncAuthPasswordFields();return;}
     if(input.id==='import-file'){
       const file=input.files[0];transferFile=null;$('#transfer-error').hidden=true;$('#restore-password-field').hidden=true;$('#restore-password').required=false;$('#restore-password').value='';$('#import-submit').disabled=true;$('#file-name').textContent=t('selectFile');$('#file-name').title='';
       if(!file)return;
@@ -475,5 +522,5 @@ import { moveVisible } from './list-order.ts';
     if(area==='session'&&changes['credmemo-session']&&!changes['credmemo-session'].newValue&&state.unlocked)showAuth();
     if(area==='local'&&changes['credmemo-vault']&&state.unlocked)void loadEntries();
   });
-  request('status').then(status=>{initialized=status.initialized;return status.unlocked?showApp():showAuth();}).catch(error=>{showAuth();$('#auth-error').textContent=error.message;$('#auth-error').hidden=false;});
+  request('status').then(status=>{initialized=status.initialized;vaultProtection=status.protection||'password';return status.unlocked?showApp():showAuth();}).catch(error=>{showAuth();$('#auth-error').textContent=error.message;$('#auth-error').hidden=false;});
 })();

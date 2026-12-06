@@ -1,4 +1,4 @@
-import { base64, createBackup, dataKey, derive, newKdf, masterPassword, openBackup, seal, unbase64, unseal, validateEnvelope, vaultContext, wrapContext } from './crypto.ts';
+import { base64, createBackup, dataKey, derive, newKdf, masterPassword, noneWrapSecret, openBackup, seal, unbase64, unseal, validateEnvelope, vaultContext, vaultProtection, wrapContext } from './crypto.ts';
 import { fail, type Entry, type StorageArea, type VaultEnvelope, type VaultSession } from './types.ts';
 import { credential, exportEntry, importEntries, publicEntry, storedEntries } from './validation.ts';
 import { generateTotp } from './totp.ts';
@@ -39,28 +39,41 @@ export class Vault {
 
   async status() {
     const envelope = await this.envelope();
-    if (!envelope) return { initialized: false, unlocked: false };
-    try { await this.sessionKey(envelope); return { initialized: true, unlocked: true }; }
-    catch { return { initialized: true, unlocked: false }; }
+    if (!envelope) return { initialized: false, unlocked: false, protection: 'password' as const };
+    const protection = vaultProtection(envelope);
+    try { await this.sessionKey(envelope); return { initialized: true, unlocked: true, protection }; }
+    catch { return { initialized: true, unlocked: false, protection }; }
   }
 
-  async initialize(secret: unknown) {
+  private initializeOptions(value: unknown): { protection: 'password' | 'none'; password?: unknown } {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const input = value as { password?: unknown; protection?: unknown };
+      if (input.protection === 'none') return { protection: 'none' };
+      return { protection: 'password', password: input.password };
+    }
+    return { protection: 'password', password: value };
+  }
+
+  async initialize(options: unknown) {
     if (await this.envelope()) fail('already_initialized');
-    const master = masterPassword(secret);
+    const { protection, password } = this.initializeOptions(options);
     const raw = crypto.getRandomValues(new Uint8Array(32));
     const kdf = newKdf();
     const envelope: VaultEnvelope = { format: 'credmemo-vault', version: 2, id: crypto.randomUUID(), revision: 1, kdf,
       wrappedKey: { iv: '', ciphertext: '' }, data: { iv: '', ciphertext: '' } };
-    envelope.wrappedKey = await seal(await derive(master, kdf), { key: base64(raw) }, wrapContext(envelope));
+    if (protection === 'none') envelope.protection = 'none';
+    const wrapSecret = protection === 'none' ? noneWrapSecret(envelope) : masterPassword(password);
+    envelope.wrappedKey = await seal(await derive(wrapSecret, kdf), { key: base64(raw) }, wrapContext(envelope));
     envelope.data = await seal(await dataKey(raw), { entries: [] }, vaultContext(envelope));
     await this.local.set({ [VAULT_KEY]: envelope });
     await this.remember(envelope, base64(raw));
-    return { initialized: true, unlocked: true };
+    return { initialized: true, unlocked: true, protection };
   }
 
   private async unwrap(envelope: VaultEnvelope, secret: unknown): Promise<string> {
     try {
-      const wrapped = await unseal<{ key: string }>(await derive(masterPassword(secret), envelope.kdf), envelope.wrappedKey, wrapContext(envelope));
+      const wrapSecret = vaultProtection(envelope) === 'none' ? noneWrapSecret(envelope) : masterPassword(secret);
+      const wrapped = await unseal<{ key: string }>(await derive(wrapSecret, envelope.kdf), envelope.wrappedKey, wrapContext(envelope));
       unbase64(wrapped.key, 32);
       return wrapped.key;
     } catch { return fail('invalid_credentials'); }
@@ -75,7 +88,7 @@ export class Vault {
       storedEntries(content.entries);
     } catch { return fail('vault_corrupt'); }
     await this.remember(envelope, raw);
-    return { initialized: true, unlocked: true };
+    return { initialized: true, unlocked: true, protection: vaultProtection(envelope) };
   }
 
   async lock() {
@@ -195,7 +208,7 @@ export class Vault {
 
   async export(secret: unknown) {
     const { envelope, entries } = await this.access();
-    await this.unwrap(envelope, secret);
+    if (vaultProtection(envelope) === 'password') await this.unwrap(envelope, secret);
     return { format: 'credmemo-export', version: 1, entries: entries.map(exportEntry) };
   }
 
@@ -213,16 +226,20 @@ export class Vault {
     return this.import(await openBackup(secret, backup));
   }
 
-  async changePassword(currentPassword: unknown, nextPassword: unknown) {
+  async changePassword(currentPassword: unknown, nextPassword: unknown, nextProtection?: unknown) {
     const { envelope } = await this.access();
-    const next = masterPassword(nextPassword);
     const raw = await this.unwrap(envelope, currentPassword);
+    const removeProtection = nextProtection === 'none';
+    const next = removeProtection ? 'none' as const : 'password' as const;
+    const wrapSecret = next === 'none' ? noneWrapSecret(envelope) : masterPassword(nextPassword);
     const kdf = newKdf();
-    const changed = { ...envelope, kdf };
-    changed.wrappedKey = await seal(await derive(next, kdf), { key: raw }, wrapContext(changed));
+    const changed: VaultEnvelope = { ...envelope, kdf, wrappedKey: envelope.wrappedKey, data: envelope.data };
+    if (next === 'none') changed.protection = 'none';
+    else delete changed.protection;
+    changed.wrappedKey = await seal(await derive(wrapSecret, kdf), { key: raw }, wrapContext(changed));
     await this.local.set({ [VAULT_KEY]: changed });
     await this.lock();
-    return { ok: true };
+    return { ok: true, protection: next };
   }
 }
 

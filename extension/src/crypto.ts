@@ -31,6 +31,12 @@ export function masterPassword(value: unknown): string {
   return value;
 }
 
+export function vaultProtection(envelope: VaultEnvelope): 'password' | 'none' {
+  return envelope.protection === 'none' ? 'none' : 'password';
+}
+
+export const noneWrapSecret = (envelope: VaultEnvelope) => `CredMemo:none:2:${envelope.id}`;
+
 export function newKdf(): Kdf {
   return { algorithm: 'PBKDF2-SHA256', iterations: ITERATIONS, salt: base64(crypto.getRandomValues(new Uint8Array(16))) };
 }
@@ -65,6 +71,7 @@ export function validateEnvelope(raw: unknown): VaultEnvelope {
   if (!raw || typeof raw !== 'object') fail('vault_corrupt');
   const envelope = raw as VaultEnvelope;
   if (envelope.format !== 'credmemo-vault' || envelope.version !== 2 || typeof envelope.id !== 'string' || !/^[0-9a-f-]{36}$/.test(envelope.id) || !Number.isSafeInteger(envelope.revision) || envelope.revision < 1) fail('vault_corrupt');
+  if (envelope.protection !== undefined && envelope.protection !== 'password' && envelope.protection !== 'none') fail('vault_corrupt');
   return envelope;
 }
 

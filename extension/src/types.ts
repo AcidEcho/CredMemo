@@ -48,6 +48,7 @@ export interface VaultEnvelope {
   version: 2;
   id: string;
   revision: number;
+  protection?: 'password' | 'none';
   kdf: Kdf;
   wrappedKey: Sealed;
   data: Sealed;

@@ -91,12 +91,28 @@ test('initialization encrypts persistent values; restart retains data and requir
   const persistent = JSON.stringify(local.values);
   for (const value of [master, entry.title, entry.logins[0].username, entry.logins[0].password, entry.totps[0].secret]) assert.ok(!persistent.includes(value));
   const restarted = new Vault(local, new MemoryStorage());
-  assert.deepEqual(await restarted.status(), { initialized: true, unlocked: false });
+  assert.deepEqual(await restarted.status(), { initialized: true, unlocked: false, protection: 'password' });
   await assert.rejects(restarted.get(id), code('unauthorized'));
   await assert.rejects(restarted.unlock(crypto.randomUUID()), code('invalid_credentials'));
   await restarted.unlock(master);
   assert.equal((await restarted.get(id)).logins[0].password, entry.logins[0].password);
   await assert.rejects(restarted.initialize(master), code('already_initialized'));
+});
+
+test('vaults without a master password open without a secret and stay encrypted at rest', async () => {
+  const local = new MemoryStorage(), session = new MemoryStorage();
+  const vault = new Vault(local, session);
+  await vault.initialize({ protection: 'none' });
+  await vault.save(sample());
+  const persistent = JSON.stringify(local.values);
+  assert.ok(!persistent.includes(sample().logins[0].password));
+  await vault.lock();
+  assert.deepEqual(await vault.status(), { initialized: true, unlocked: false, protection: 'none' });
+  await vault.unlock('ignored');
+  assert.equal((await vault.export('')).entries.length, 1);
+  const restarted = new Vault(local, new MemoryStorage());
+  await restarted.unlock('');
+  assert.equal((await restarted.list()).entries.length, 1);
 });
 
 test('list omits passwords and TOTP secrets, detail retains multiple accounts', async () => {

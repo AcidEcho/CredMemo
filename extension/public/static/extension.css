@@ -12,6 +12,8 @@ html[data-surface="popup"] .auth-form{padding:0;max-width:none}
 .auth-logo{display:block;width:32px;height:32px;margin-bottom:12px}
 html[data-surface="popup"] .auth-form h2{font-size:18px}
 html[data-surface="popup"] .auth-form>p{font-size:11px;margin-bottom:12px}
+html[data-surface="popup"] .setup-skip{margin-bottom:12px}
+html[data-surface="popup"] .check-row{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}
 html[data-surface="popup"] .auth-preferences{top:10px;right:17px;gap:4px}
 html[data-surface="popup"] .auth-encryption{font-size:10px;margin-top:14px}
 html[data-surface="popup"] .auth-submit{margin-top:18px}
