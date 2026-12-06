@@ -58,6 +58,14 @@ import { moveVisible } from './list-order.ts';
     authMode(initialized?'unlock':'setup');
   }
   function usesMasterPassword() {return vaultProtection==='password';}
+  function syncToolbarPasswordActions() {
+    const change=$('#toolbar-change-password');
+    const remove=$('#toolbar-remove-password');
+    if(!change||!remove)return;
+    const secured=usesMasterPassword();
+    change.querySelector('span').textContent=t(secured?'changePassword':'setMasterPassword');
+    remove.hidden=!secured;
+  }
   function syncAuthPasswordFields() {
     const setup=state.authMode==='setup';
     const skipped=setup&&$('#skip-master-password')?.checked;
@@ -101,6 +109,7 @@ import { moveVisible } from './list-order.ts';
     target=await request('target',{windowId});
     const scanned=await request('qr-result');
     if(scanned&&!scanned.editor){$('#search').value='';toast(t('qrSaved'));}
+    syncToolbarPasswordActions();
     await loadEntries();
     if(scanned?.editor){await editEntry(scanned.editor.id,scanned.editor);toast(t(scanned.outcome==='recognized'?'qrRecognized':'qrCancelled'));}
   }
@@ -331,9 +340,12 @@ import { moveVisible } from './list-order.ts';
   }
   function openChangePasswordModal() {
     if(usesMasterPassword()){
-      return openModal(t('changePassword'),`<div class="notice">${icon('info')}<span>${escape(t('changePasswordHint'))}</span></div><form id="password-form">${field('currentPassword','current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<label class="check-row"><input id="remove-master-password" type="checkbox"><span>${escape(t('removeMasterPassword'))}</span></label><p class="field-hint">${escape(t('removeMasterPasswordHint'))}</p>${field('newPassword','new-password','','newPasswordPlaceholder','password','minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('changePassword'))}</button>`,'small');
+      return openModal(t('changePassword'),`<div class="notice">${icon('info')}<span>${escape(t('changePasswordHint'))}</span></div><form id="password-form">${field('currentPassword','current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}${field('newPassword','new-password','','newPasswordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','required minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('changePassword'))}</button>`,'small');
     }
     return openModal(t('setMasterPassword'),`<div class="notice">${icon('info')}<span>${escape(t('setMasterPasswordHint'))}</span></div><form id="password-form">${field('newPassword','new-password','','newPasswordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="new-password"')}${field('confirmPassword','new-password-confirm','','repeatPassword','password','required minlength="6" maxlength="12" autocomplete="new-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button primary" form="password-form">${escape(t('setMasterPassword'))}</button>`,'small');
+  }
+  function openRemoveMasterPasswordModal() {
+    return openModal(t('removeMasterPassword'),`<div class="notice warning">${icon('info')}<span>${escape(t('removeMasterPasswordHint'))}</span></div><form id="remove-master-form">${field('currentPassword','remove-current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button danger" form="remove-master-form">${escape(t('removeMasterPassword'))}</button>`,'small');
   }
   function transfer(tab='backup') {
     const opener=$('#modal-root .transfer')?modalOpener:null;
@@ -416,6 +428,7 @@ import { moveVisible } from './list-order.ts';
     if(action==='transfer')return transfer();
     if(action==='transfer-tab')return transfer(button.dataset.tab);
     if(action==='change-password')return openChangePasswordModal();
+    if(action==='remove-master-password')return openRemoveMasterPasswordModal();
   }
   document.addEventListener('click',async event=>{
     const button=event.target.closest('[data-action]');
@@ -438,11 +451,7 @@ import { moveVisible } from './list-order.ts';
         vaultProtection=authResult.protection||(skipped?'none':'password');await showApp();
       }else if(form.id==='entry-form')await saveEntry(form);
       else if(form.id==='password-form'){
-        const remove=$('#remove-master-password')?.checked;
-        if(remove){
-          const changed=await request('changePassword',{current_password:$('#current-password').value,protection:'none'});
-          vaultProtection=changed.protection||'none';
-        }else if(usesMasterPassword()){
+        if(usesMasterPassword()){
           if($('#new-password').value!==$('#new-password-confirm').value)throw new Error(t('password_mismatch'));
           const changed=await request('changePassword',{current_password:$('#current-password').value,new_password:$('#new-password').value});
           vaultProtection=changed.protection||'password';
@@ -451,6 +460,10 @@ import { moveVisible } from './list-order.ts';
           const changed=await request('changePassword',{current_password:'',new_password:$('#new-password').value});
           vaultProtection=changed.protection||'password';
         }
+        showAuth();toast(t('passwordChanged'));
+      }else if(form.id==='remove-master-form'){
+        const changed=await request('changePassword',{current_password:$('#remove-current-password').value,protection:'none'});
+        vaultProtection=changed.protection||'none';
         showAuth();toast(t('passwordChanged'));
       }else await transferSubmit(form,event);
     }catch(error){if(error.name==='AbortError')return;if(errorNode?.isConnected){errorNode.textContent=error.message||t('connectionFailed');errorNode.hidden=false;}else toast(error.message||t('connectionFailed'),true);}

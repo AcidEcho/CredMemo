@@ -49,7 +49,8 @@
             <button class="toolbar-menu-item theme-choice" role="menuitemradio" data-action="set-theme" data-theme="dark" aria-checked="false"><span data-i18n="dark">深色</span><svg><use href="/static/icons.svg#check"/></svg></button>
             <button class="toolbar-menu-item theme-choice" role="menuitemradio" data-action="set-theme" data-theme="system" aria-checked="false"><span data-i18n="system">跟随系统</span><svg><use href="/static/icons.svg#check"/></svg></button>
           </div>
-          <button class="toolbar-menu-item" role="menuitem" data-action="change-password"><svg><use href="/static/icons.svg#key"/></svg><span data-i18n="changePassword">修改主密码</span></button>
+          <button id="toolbar-change-password" class="toolbar-menu-item" role="menuitem" data-action="change-password"><svg><use href="/static/icons.svg#key"/></svg><span data-i18n="changePassword">修改主密码</span></button>
+          <button id="toolbar-remove-password" class="toolbar-menu-item" role="menuitem" data-action="remove-master-password" hidden><svg><use href="/static/icons.svg#shield"/></svg><span data-i18n="removeMasterPassword">移除主密码</span></button>
         </div>
       </header>
       <main class="main-content">
