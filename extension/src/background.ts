@@ -6,6 +6,7 @@ import { capturePageQr, type PageScan } from './qr-capture.ts';
 import { clearPageQr, selectPageQr, type PageScanLabels } from './qr-selection.ts';
 import { imageRegion, type QrRegion } from './qr.ts';
 import { editorDraft, type EditorDraft } from './editor-draft.ts';
+import { scanTabs } from './qr-tabs.ts';
 
 const QR_SCAN_KEY = 'credmemo-qr-scan';
 const QR_RESULT_KEY = 'credmemo-qr-result';
@@ -33,11 +34,29 @@ async function clearScan() {
   }
 }
 
+async function listPageScanTabs(args: Record<string, unknown>) {
+  if (!Number.isInteger(args.windowId) || Number(args.windowId) < 0) fail('invalid_input');
+  return { tabs: scanTabs(await chrome.tabs.query({ windowId: Number(args.windowId) })) };
+}
+
+async function resolveScanTab(windowId: number, tabId?: unknown) {
+  const candidates = await chrome.tabs.query({ windowId });
+  if (tabId !== undefined) {
+    if (!Number.isInteger(tabId) || Number(tabId) < 0) fail('invalid_input');
+    const tab = candidates.find(item => item.id === Number(tabId));
+    if (!tab || scanTabs([tab]).length !== 1) fail('qr_page_unavailable');
+    return tab;
+  }
+  const [active] = candidates.filter(item => item.active);
+  if (!active || scanTabs([active]).length !== 1) fail('qr_page_unavailable');
+  return active;
+}
+
 async function startPageScan(args: Record<string, unknown>) {
   if (!Number.isInteger(args.windowId) || Number(args.windowId) < 0) fail('invalid_input');
-  // 自动重开的弹窗可能不改变后台的焦点窗口，使用弹窗所属窗口定位网页。
-  const [tab] = await chrome.tabs.query({ active: true, windowId: Number(args.windowId) });
-  if (!tab?.id || !tab.url || !origin(tab.url)) fail('qr_page_unavailable');
+  const windowId = Number(args.windowId);
+  const tab = await resolveScanTab(windowId, args.tabId);
+  if (!tab.id || !tab.url) fail('qr_page_unavailable');
   const input = object(args.labels), errors = object(input.errors);
   const labels = Object.fromEntries(['hint', 'cancel', 'small', 'scanning', 'saved', 'failed'].map(key => [key, text(input[key], 200)])) as unknown as PageScanLabels;
   labels.errors = Object.fromEntries(['qr_not_found', 'qr_not_totp', 'invalid_totp', 'totp_only', 'qr_page_changed', 'unauthorized', 'forbidden', 'too_large'].map(key => [key, text(errors[key], 200)]));
@@ -46,7 +65,8 @@ async function startPageScan(args: Record<string, unknown>) {
   await chrome.storage.session.remove(QR_RESULT_KEY);
   // 草稿只在受信任的浏览器会话内存中暂存，不写入磁盘或注入网页。
   if (editor) await chrome.storage.session.set({ [QR_RESULT_KEY]: { editor, outcome: 'cancelled' } });
-  const scan: PageScan = { kind: 'page', nonce: crypto.randomUUID(), tabId: tab.id, windowId: tab.windowId, url: tab.url, editor: !!editor };
+  if (!tab.active) await chrome.tabs.update(tab.id, { active: true });
+  const scan: PageScan = { kind: 'page', nonce: crypto.randomUUID(), tabId: tab.id, windowId, url: tab.url, editor: !!editor };
   await chrome.storage.session.set({ [QR_SCAN_KEY]: scan });
   try {
     await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: selectPageQr, args: [scan.nonce, labels] });
@@ -119,6 +139,7 @@ async function handle(action: string, args: Record<string, unknown>) {
     case 'restore': return vault.restore(args.password, args.backup);
     case 'changePassword': return vault.changePassword(args.current_password, args.new_password, args.protection);
     case 'target': return currentTarget(args.windowId);
+    case 'qr-list-tabs': return listPageScanTabs(args);
     case 'qr-start':
       await vault.touch();
       return startPageScan(args);

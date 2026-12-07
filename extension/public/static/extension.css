@@ -1,6 +1,7 @@
 .login-choice{display:flex;align-items:center;gap:12px;width:100%;padding:12px;margin-top:10px;border:1px solid var(--border);border-radius:8px;font-size:12px;text-align:left;background:var(--bg)}
 .login-choice span{flex:1;overflow-wrap:anywhere}
 .login-choice svg{width:17px;height:17px;color:var(--green)}
+.scan-tab-hint{margin:0 0 12px;font-size:11px;line-height:1.6}
 .fill-button{margin-left:auto;background:var(--green-wash);border-radius:4px;padding:3px 10px}
 html[data-surface="popup"]{width:315px;height:560px;overflow:hidden}
 html[data-surface="popup"][data-view="unlock"]{height:350px}

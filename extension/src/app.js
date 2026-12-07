@@ -20,6 +20,7 @@ import { moveVisible } from './list-order.ts';
   let selected = null;
   let modalOpener = null;
   let transferFile = null;
+  let scanPending = null;
   let draggedId = null;
   let sorting = false;
   function applyTheme() {
@@ -198,7 +199,7 @@ import { moveVisible } from './list-order.ts';
       (input||$('#modal-root button'))?.focus();
     },20);
   }
-  function closeModal() {$('#modal-root').replaceChildren();transferFile=null;if(!$('#drawer-root').children.length)document.body.style.overflow='';if(modalOpener?.isConnected)modalOpener.focus();modalOpener=null;}
+  function closeModal() {$('#modal-root').replaceChildren();transferFile=null;scanPending=null;if(!$('#drawer-root').children.length)document.body.style.overflow='';if(modalOpener?.isConnected)modalOpener.focus();modalOpener=null;}
   function closeDrawer() {$('#drawer-root').replaceChildren();selected=null;if(!$('#modal-root').children.length)document.body.style.overflow='';}
   const field=(label,name,value='',placeholder='',type='text',extra='')=>`<label class="field-label" for="${name}">${escape(t(label))}</label><input class="input" id="${name}" name="${name}" type="${type}" value="${escape(value)}" placeholder="${escape(t(placeholder))}" ${extra}>`;
   let itemSequence=0;
@@ -347,6 +348,24 @@ import { moveVisible } from './list-order.ts';
   function openRemoveMasterPasswordModal() {
     return openModal(t('removeMasterPassword'),`<div class="notice warning">${icon('info')}<span>${escape(t('removeMasterPasswordHint'))}</span></div><form id="remove-master-form">${field('currentPassword','remove-current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button danger" form="remove-master-form">${escape(t('removeMasterPassword'))}</button>`,'small');
   }
+  async function beginPageScan(tabId) {
+    const pending=scanPending;scanPending=null;
+    if(!pending)throw new Error(t('local_error'));
+    closeModal();
+    const labels={hint:t('pageScanHint'),cancel:t('cancel'),small:t('qr_selection_small'),scanning:t('qrScanning'),saved:t(pending?.editor?'qrRecognized':'qrSaved'),failed:t('qr_capture_failed'),errors:Object.fromEntries(['qr_not_found','qr_not_totp','invalid_totp','totp_only','qr_page_changed','unauthorized','forbidden','too_large'].map(code=>[code,t(code)]))};
+    await request('qr-start',{windowId:pending.windowId,tabId,editor:pending?.editor,labels});
+    window.close();
+  }
+  async function openScanTabPicker(editor) {
+    const {id:windowId}=await chrome.windows.getCurrent();
+    scanPending={windowId,editor};
+    const data=await request('qr-list-tabs',{windowId});
+    const tabs=data.tabs||[];
+    if(!tabs.length){scanPending=null;throw new Error(t('qr_page_unavailable'));}
+    if(tabs.length===1)return beginPageScan(tabs[0].id);
+    const body=tabs.map(tab=>`<button type="button" class="login-choice" data-action="scan-tab-pick" data-tab-id="${tab.id}">${icon('globe')}<span>${escape(tab.title)}</span>${tab.active?`<small class="muted">${escape(t('currentTab'))}</small>`:''}${icon('arrow-right')}</button>`).join('');
+    openModal(t('chooseScanTab'),`<p class="muted scan-tab-hint">${escape(t('chooseScanTabHint'))}</p>${body}`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button>`,'small');
+  }
   function transfer(tab='backup') {
     const opener=$('#modal-root .transfer')?modalOpener:null;
     transferFile=null;
@@ -392,10 +411,12 @@ import { moveVisible } from './list-order.ts';
       const form=action==='scan-entry'?$('#entry-form'):null;
       const editor=form?{id:form.dataset.id,version:Number(form.dataset.version||0),entry:editorValues(form),tokenIndex:$$('.token-item',form).indexOf(button.closest('.token-item'))}:undefined;
       button.disabled=true;
-      try{
-        const {id:windowId}=await chrome.windows.getCurrent();
-        await request('qr-start',{windowId,editor,labels:{hint:t('pageScanHint'),cancel:t('cancel'),small:t('qr_selection_small'),scanning:t('qrScanning'),saved:t(editor?'qrRecognized':'qrSaved'),failed:t('qr_capture_failed'),errors:Object.fromEntries(['qr_not_found','qr_not_totp','invalid_totp','totp_only','qr_page_changed','unauthorized','forbidden','too_large'].map(code=>[code,t(code)]))}});window.close();
-      }finally{if(button.isConnected)button.disabled=false;}
+      try{await openScanTabPicker(editor);}finally{if(button.isConnected)button.disabled=false;}
+      return;
+    }
+    if(action==='scan-tab-pick'){
+      button.disabled=true;
+      try{await beginPageScan(Number(button.dataset.tabId));}finally{if(button.isConnected)button.disabled=false;}
       return;
     }
     if(action==='fill'){

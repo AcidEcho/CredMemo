@@ -90,6 +90,21 @@ def run():
         site.keyboard.press('Escape');expect(overlay).to_have_count(0)
         client.wait_for_function('async()=>!(await chrome.storage.session.get("credmemo-qr-scan"))["credmemo-qr-scan"]')
         print('PASS: toolbar scan enters the current page directly without new windows, tabs or desktop capture permission',flush=True)
+
+        decoy=ctx.new_page()
+        decoy.route('https://empty.example.test/**',lambda route:route.fulfill(body='<!doctype html><title>Empty</title><body><h1>Empty tab</h1></body>',content_type='text/html'))
+        decoy.goto('https://empty.example.test/')
+        decoy.bring_to_front()
+        view=popup()
+        view.evaluate('document.querySelector("[data-action=scan-page]").click()')
+        view.wait('!!document.querySelector("[data-action=scan-tab-pick]")')
+        qr_tab=client.evaluate('chrome.tabs.query({}).then(tabs=>tabs.find(tab=>tab.url&&tab.url.includes("qr.example.test"))?.id)')
+        assert qr_tab
+        view.evaluate('document.querySelector(`[data-action=scan-tab-pick][data-tab-id="'+qr_tab+'"]`).click()')
+        expect(site.locator('#credmemo-qr-selection')).to_have_attribute('data-state','selecting')
+        site.keyboard.press('Escape')
+        client.wait_for_function('async()=>!(await chrome.storage.session.get("credmemo-qr-scan"))["credmemo-qr-scan"]')
+        print('PASS: cross-tab picker targets another tab without desktop capture',flush=True)
         print('PASS: forged sender/events, small/blank regions and Esc cancellation preserve the vault',flush=True)
 
         client.wait_for_timeout(600)
