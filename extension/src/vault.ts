@@ -76,7 +76,7 @@ export class Vault {
       const wrapped = await unseal<{ key: string }>(await derive(wrapSecret, envelope.kdf), envelope.wrappedKey, wrapContext(envelope));
       unbase64(wrapped.key, 32);
       return wrapped.key;
-    } catch { return fail('invalid_credentials'); }
+    } catch { return fail(vaultProtection(envelope) === 'none' ? 'vault_corrupt' : 'invalid_credentials'); }
   }
 
   async unlock(secret: unknown) {
@@ -238,7 +238,8 @@ export class Vault {
     else delete changed.protection;
     changed.wrappedKey = await seal(await derive(wrapSecret, kdf), { key: raw }, wrapContext(changed));
     await this.local.set({ [VAULT_KEY]: changed });
-    await this.lock();
+    // 移除主密码后数据密钥仍有效，只有设置或更换主密码才需要重新验证。
+    if (next === 'password') await this.lock();
     return { ok: true, protection: next };
   }
 }

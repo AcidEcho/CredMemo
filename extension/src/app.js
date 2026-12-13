@@ -60,12 +60,10 @@ import { moveVisible } from './list-order.ts';
   }
   function usesMasterPassword() {return vaultProtection==='password';}
   function syncToolbarPasswordActions() {
-    const change=$('#toolbar-change-password');
-    const remove=$('#toolbar-remove-password');
-    if(!change||!remove)return;
-    const secured=usesMasterPassword();
-    change.querySelector('span').textContent=t(secured?'changePassword':'setMasterPassword');
-    remove.hidden=!secured;
+    const label = $('#toolbar-change-password span');
+    label.dataset.i18n = usesMasterPassword() ? 'changePassword' : 'setMasterPassword';
+    label.textContent = t(label.dataset.i18n);
+    $('#toolbar-remove-password').hidden = !usesMasterPassword();
   }
   function syncAuthPasswordFields() {
     const setup=state.authMode==='setup';
@@ -103,14 +101,32 @@ import { moveVisible } from './list-order.ts';
     $('#auth-error').hidden=true;
     syncAuthPasswordFields();
   }
+  async function openPopup() {
+    try {
+      const status = await request('status');
+      initialized = status.initialized;
+      vaultProtection = status.protection || 'password';
+      if (!initialized) return showAuth();
+      if (!status.unlocked) {
+        if (vaultProtection !== 'none') return showAuth();
+        await request('unlock');
+      }
+      await showApp();
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+      showAuth();
+      $('#auth-error').textContent = error.message;
+      $('#auth-error').hidden = false;
+    }
+  }
   async function showApp() {
+    syncToolbarPasswordActions();
     initialized=true;state.unlocked=true;state.lastActive=Date.now();document.documentElement.dataset.view='vault';$('#auth-screen').hidden=true;$('#app-screen').hidden=false;$('#loading-screen').hidden=true;
     $('#auth-password').value='';$('#confirm-password').value='';
     const {id:windowId}=await chrome.windows.getCurrent();
     target=await request('target',{windowId});
     const scanned=await request('qr-result');
     if(scanned&&!scanned.editor){$('#search').value='';toast(t('qrSaved'));}
-    syncToolbarPasswordActions();
     await loadEntries();
     if(scanned?.editor){await editEntry(scanned.editor.id,scanned.editor);toast(t(scanned.outcome==='recognized'?'qrRecognized':'qrCancelled'));}
   }
@@ -483,9 +499,9 @@ import { moveVisible } from './list-order.ts';
         }
         showAuth();toast(t('passwordChanged'));
       }else if(form.id==='remove-master-form'){
-        const changed=await request('changePassword',{current_password:$('#remove-current-password').value,protection:'none'});
-        vaultProtection=changed.protection||'none';
-        showAuth();toast(t('passwordChanged'));
+        await request('changePassword',{current_password:$('#remove-current-password').value,protection:'none'});
+        closeModal();
+        toast(t('passwordRemoved'));
       }else await transferSubmit(form,event);
     }catch(error){if(error.name==='AbortError')return;if(errorNode?.isConnected){errorNode.textContent=error.message||t('connectionFailed');errorNode.hidden=false;}else toast(error.message||t('connectionFailed'),true);}
     finally{if(submit?.isConnected)submit.disabled=false;}
@@ -554,7 +570,14 @@ import { moveVisible } from './list-order.ts';
   I18N.apply();applyTheme();
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area==='session'&&changes['credmemo-session']&&!changes['credmemo-session'].newValue&&state.unlocked)showAuth();
-    if(area==='local'&&changes['credmemo-vault']&&state.unlocked)void loadEntries();
+    if (area === 'local' && changes['credmemo-vault'] && state.unlocked) {
+      const { oldValue, newValue } = changes['credmemo-vault'];
+      if (oldValue?.protection !== newValue?.protection) {
+        vaultProtection = newValue?.protection || 'password';
+        syncToolbarPasswordActions();
+      }
+      void loadEntries();
+    }
   });
-  request('status').then(status=>{initialized=status.initialized;vaultProtection=status.protection||'password';return status.unlocked?showApp():showAuth();}).catch(error=>{showAuth();$('#auth-error').textContent=error.message;$('#auth-error').hidden=false;});
+  void openPopup();
 })();
