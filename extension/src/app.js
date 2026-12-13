@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { totpQrPayload } from './totp-qr.ts';
 import { OTP_TYPES, OTP_ALGORITHMS, counterBased } from './otp-options.ts';
 import { moveVisible } from './list-order.ts';
+import { scanTabs } from './qr-tabs.ts';
 (() => {
   'use strict';
   const {t} = I18N;
@@ -365,20 +366,27 @@ import { moveVisible } from './list-order.ts';
     return openModal(t('removeMasterPassword'),`<div class="notice warning">${icon('info')}<span>${escape(t('removeMasterPasswordHint'))}</span></div><form id="remove-master-form">${field('currentPassword','remove-current-password','','passwordPlaceholder','password','required minlength="6" maxlength="12" autocomplete="current-password"')}<div id="form-error" class="inline-error" hidden role="alert"></div></form>`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button><button type="submit" class="button danger" form="remove-master-form">${escape(t('removeMasterPassword'))}</button>`,'small');
   }
   async function beginPageScan(tabId) {
-    const pending=scanPending;scanPending=null;
-    if(!pending)throw new Error(t('local_error'));
-    closeModal();
-    const labels={hint:t('pageScanHint'),cancel:t('cancel'),small:t('qr_selection_small'),scanning:t('qrScanning'),saved:t(pending?.editor?'qrRecognized':'qrSaved'),failed:t('qr_capture_failed'),errors:Object.fromEntries(['qr_not_found','qr_not_totp','invalid_totp','totp_only','qr_page_changed','unauthorized','forbidden','too_large'].map(code=>[code,t(code)]))};
-    await request('qr-start',{windowId:pending.windowId,tabId,editor:pending?.editor,labels});
+    if (!scanPending) return;
+    const { windowId, editor } = scanPending;
+    const labels = {
+      hint: t('pageScanHint'), cancel: t('cancel'), small: t('qr_selection_small'),
+      scanning: t('qrScanning'), saved: t(editor ? 'qrRecognized' : 'qrSaved'), failed: t('qr_capture_failed'),
+      errors: Object.fromEntries(['qr_not_found','qr_not_totp','invalid_totp','totp_only','qr_page_changed','unauthorized','forbidden','too_large'].map(code => [code, t(code)])),
+    };
+    const args = { windowId, tabId, labels };
+    if (editor) args.editor = editor;
+    await request('qr-start', args);
     window.close();
   }
   async function openScanTabPicker(editor) {
-    const {id:windowId}=await chrome.windows.getCurrent();
-    scanPending={windowId,editor};
-    const data=await request('qr-list-tabs',{windowId});
-    const tabs=data.tabs||[];
-    if(!tabs.length){scanPending=null;throw new Error(t('qr_page_unavailable'));}
-    if(tabs.length===1)return beginPageScan(tabs[0].id);
+    const { id: windowId, tabs: pages = [] } = await chrome.windows.getCurrent({ populate: true });
+    if (!state.unlocked) return;
+    // 覆盖安装后，Chrome 重新加载扩展前可能仍在运行仅支持当前页的后台。
+    const canChooseTab = chrome.runtime.getManifest().permissions.includes('tabs');
+    const tabs = scanTabs(canChooseTab ? pages : pages.filter(tab => tab.active));
+    if (!Number.isInteger(windowId) || windowId < 0 || !tabs.length) throw new Error(t('qr_page_unavailable'));
+    scanPending = { windowId, editor };
+    if (tabs.length === 1) return beginPageScan(tabs[0].id);
     const body=tabs.map(tab=>`<button type="button" class="login-choice" data-action="scan-tab-pick" data-tab-id="${tab.id}">${icon('globe')}<span>${escape(tab.title)}</span>${tab.active?`<small class="muted">${escape(t('currentTab'))}</small>`:''}${icon('arrow-right')}</button>`).join('');
     openModal(t('chooseScanTab'),`<p class="muted scan-tab-hint">${escape(t('chooseScanTabHint'))}</p>${body}`,`<button class="button secondary" data-action="close-modal">${escape(t('cancel'))}</button>`,'small');
   }

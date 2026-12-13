@@ -8,6 +8,7 @@ test('scan tabs keep only ordinary http and https pages', () => {
     { id: 2, url: 'chrome-extension://abc/popup.html', title: 'Popup', active: false },
     { id: 3, url: 'https://user:pass@secret.example.test/', title: 'Bad creds', active: false },
     { id: 4, url: 'http://second.example.test/', title: 'Second', active: false },
+    { id: -1, url: 'https://closed.example.test/', title: 'Unavailable', active: false },
   ] as chrome.tabs.Tab[];
   assert.deepEqual(scanTabs(tabs), [
     { id: 1, title: 'Setup', active: true },

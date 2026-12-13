@@ -1,12 +1,12 @@
 import { Vault, SerialQueue } from './vault.ts';
 import { fail, VaultError } from './types.ts';
 import { currentTarget, fillCredential } from './fill.ts';
-import { object, origin, text } from './validation.ts';
+import { object, text } from './validation.ts';
 import { capturePageQr, type PageScan } from './qr-capture.ts';
 import { clearPageQr, selectPageQr, type PageScanLabels } from './qr-selection.ts';
 import { imageRegion, type QrRegion } from './qr.ts';
 import { editorDraft, type EditorDraft } from './editor-draft.ts';
-import { scanTabs } from './qr-tabs.ts';
+import { scanTab } from './qr-tabs.ts';
 
 const QR_SCAN_KEY = 'credmemo-qr-scan';
 const QR_RESULT_KEY = 'credmemo-qr-result';
@@ -34,29 +34,17 @@ async function clearScan() {
   }
 }
 
-async function listPageScanTabs(args: Record<string, unknown>) {
-  if (!Number.isInteger(args.windowId) || Number(args.windowId) < 0) fail('invalid_input');
-  return { tabs: scanTabs(await chrome.tabs.query({ windowId: Number(args.windowId) })) };
-}
-
 async function resolveScanTab(windowId: number, tabId?: unknown) {
   const candidates = await chrome.tabs.query({ windowId });
-  if (tabId !== undefined) {
-    if (!Number.isInteger(tabId) || Number(tabId) < 0) fail('invalid_input');
-    const tab = candidates.find(item => item.id === Number(tabId));
-    if (!tab || scanTabs([tab]).length !== 1) fail('qr_page_unavailable');
-    return tab;
-  }
-  const [active] = candidates.filter(item => item.active);
-  if (!active || scanTabs([active]).length !== 1) fail('qr_page_unavailable');
-  return active;
+  const tab = candidates.find(item => tabId === undefined ? item.active : item.id === tabId);
+  if (!tab || !scanTab(tab) || tab.id === undefined || !tab.url) fail('qr_page_unavailable');
+  return { id: tab.id, url: tab.url, active: tab.active };
 }
 
 async function startPageScan(args: Record<string, unknown>) {
-  if (!Number.isInteger(args.windowId) || Number(args.windowId) < 0) fail('invalid_input');
+  if (!Number.isInteger(args.windowId) || Number(args.windowId) < 0) fail('qr_page_unavailable');
   const windowId = Number(args.windowId);
   const tab = await resolveScanTab(windowId, args.tabId);
-  if (!tab.id || !tab.url) fail('qr_page_unavailable');
   const input = object(args.labels), errors = object(input.errors);
   const labels = Object.fromEntries(['hint', 'cancel', 'small', 'scanning', 'saved', 'failed'].map(key => [key, text(input[key], 200)])) as unknown as PageScanLabels;
   labels.errors = Object.fromEntries(['qr_not_found', 'qr_not_totp', 'invalid_totp', 'totp_only', 'qr_page_changed', 'unauthorized', 'forbidden', 'too_large'].map(key => [key, text(errors[key], 200)]));
@@ -139,7 +127,6 @@ async function handle(action: string, args: Record<string, unknown>) {
     case 'restore': return vault.restore(args.password, args.backup);
     case 'changePassword': return vault.changePassword(args.current_password, args.new_password, args.protection);
     case 'target': return currentTarget(args.windowId);
-    case 'qr-list-tabs': return listPageScanTabs(args);
     case 'qr-start':
       await vault.touch();
       return startPageScan(args);

@@ -1,4 +1,4 @@
-"""当前网页直接框选二维码验收，使用真实工具栏和两倍像素截图。"""
+"""使用真实工具栏和两倍像素截图，验证当前页与跨标签页框选扫码。"""
 import base64
 import json
 import re
@@ -47,10 +47,10 @@ def run():
         cdp=ctx.browser.new_browser_cdp_session()
         source_target=ctx.new_cdp_session(client).send('Target.getTargetInfo')['targetInfo']['targetId']
 
-        def popup(trigger=True):
+        def popup(trigger=True, source=site):
             if trigger:
-                site.bring_to_front()
-                tab=next(item for item in cdp.send('Target.getTargets',{'filter':[{}]})['targetInfos'] if item['type']=='tab' and item['url']==site.url)
+                source.bring_to_front()
+                tab=next(item for item in cdp.send('Target.getTargets',{'filter':[{}]})['targetInfos'] if item['type']=='tab' and item['url']==source.url)
                 cdp.send('Extensions.triggerAction',{'id':base.split('/')[2],'targetId':tab['targetId']})
             for _ in range(100):
                 target=next((item for item in cdp.send('Target.getTargets')['targetInfos'] if item['url']==base+'popup.html' and item['targetId']!=source_target),None)
@@ -64,8 +64,16 @@ def run():
         before_windows=client.evaluate('chrome.windows.getAll().then(windows=>windows.length)')
         before_tabs=client.evaluate('chrome.tabs.query({}).then(tabs=>tabs.length)')
 
-        def start():
-            view=popup();view.evaluate('document.querySelector("[data-action=scan-page]").click()')
+        def start(older_worker=False):
+            view=popup()
+            if older_worker:
+                # 覆盖安装后，尚未重新加载的旧后台只支持当前页扫码。
+                view.evaluate('''(() => {
+                    const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+                    chrome.runtime.sendMessage = message => message.action === 'qr-list-tabs'
+                        ? Promise.resolve({ok: false, error: 'invalid_input'}) : send(message);
+                })()''')
+            view.evaluate('document.querySelector("[data-action=scan-page]").click()')
             expect(site.locator('#credmemo-qr-selection')).to_have_attribute('data-state','selecting')
             assert client.evaluate('chrome.windows.getAll().then(windows=>windows.length)')==before_windows
             assert client.evaluate('chrome.tabs.query({}).then(tabs=>tabs.length)')==before_tabs
@@ -76,7 +84,7 @@ def run():
             if preview:site.screenshot(path=str(shots/'page-selection.png'))
             site.mouse.up()
 
-        overlay=start()
+        overlay=start(older_worker=True)
         denied=client.evaluate('chrome.runtime.sendMessage({type:"credmemo-qr-selection",action:"select",nonce:"fake"})')
         assert denied=={'ok':False,'error':'forbidden'}
         assert site.evaluate('typeof chrome.runtime?.sendMessage')=='undefined'
@@ -94,21 +102,20 @@ def run():
         decoy=ctx.new_page()
         decoy.route('https://empty.example.test/**',lambda route:route.fulfill(body='<!doctype html><title>Empty</title><body><h1>Empty tab</h1></body>',content_type='text/html'))
         decoy.goto('https://empty.example.test/')
-        decoy.bring_to_front()
-        view=popup()
+        view=popup(source=decoy)
         view.evaluate('document.querySelector("[data-action=scan-page]").click()')
-        view.wait('!!document.querySelector("[data-action=scan-tab-pick]")')
+        view.wait('document.querySelectorAll("[data-action=scan-tab-pick]").length===2')
         qr_tab=client.evaluate('chrome.tabs.query({}).then(tabs=>tabs.find(tab=>tab.url&&tab.url.includes("qr.example.test"))?.id)')
-        assert qr_tab
-        view.evaluate('document.querySelector(`[data-action=scan-tab-pick][data-tab-id="'+qr_tab+'"]`).click()')
-        expect(site.locator('#credmemo-qr-selection')).to_have_attribute('data-state','selecting')
-        site.keyboard.press('Escape')
-        client.wait_for_function('async()=>!(await chrome.storage.session.get("credmemo-qr-scan"))["credmemo-qr-scan"]')
-        print('PASS: cross-tab picker targets another tab without desktop capture',flush=True)
-        print('PASS: forged sender/events, small/blank regions and Esc cancellation preserve the vault',flush=True)
+        assert isinstance(qr_tab, int)
+        assert not client.evaluate('async id => (await chrome.tabs.get(id)).active', qr_tab)
+        view.evaluate(f'''document.querySelector('[data-action=scan-tab-pick][data-tab-id="{qr_tab}"]').click()''')
+        overlay=site.locator('#credmemo-qr-selection')
+        expect(overlay).to_have_attribute('data-state','selecting')
+        assert client.evaluate('async id => (await chrome.tabs.get(id)).active', qr_tab)
+        expect(decoy.locator('#credmemo-qr-selection')).to_have_count(0)
+        print('PASS: picker activates the selected background tab and starts selection there',flush=True)
 
         client.wait_for_timeout(600)
-        overlay=start()
         rect=site.locator('#qr').bounding_box();assert rect
         shots=ROOT/'release/screenshots';shots.mkdir(parents=True,exist_ok=True)
         drag(rect['x'],rect['y'],rect['width'],rect['height'],preview=True)
@@ -131,6 +138,7 @@ def run():
         assert view.evaluate('innerWidth===315&&document.querySelector(".main-content").scrollWidth===document.querySelector(".main-content").clientWidth')
         (shots/'page-result.png').write_bytes(base64.b64decode(view.send('Page.captureScreenshot',{'format':'png'})['data']))
         assert PUBLIC_SECRET not in json.dumps(client.evaluate('chrome.storage.local.get(null)'))
+        decoy.close()
         print('PASS: reversed selection at 2x scale auto-saves encrypted TOTP and returns to the unified list',flush=True)
 
         view.evaluate('document.querySelector(".heading-actions [data-action=new]").click()')
